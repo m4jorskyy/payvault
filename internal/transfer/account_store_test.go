@@ -13,42 +13,65 @@ type fakeStore struct {
 
 func TestService_Transfer(t *testing.T) {
 	errBoom := errors.New("db down")
+	errDeposit := errors.New("chiefkeef")
+	errRollback := errors.New("bangbang")
 
 	tests := []struct {
-		name            string
-		from            string
-		to              string
-		amount          int64
-		wantFromBalance int64
-		wantToBalance   int64
-		wantErr         error
+		name               string
+		from               string
+		to                 string
+		amount             int64
+		wantFromBalance    int64
+		wantToBalance      int64
+		wantErrs           []error
+		withdrawErr        error
+		depositErrByUserID map[string]error
 	}{
-		{name: "valid transfer", from: "ala", to: "jan", amount: 300, wantFromBalance: 700, wantToBalance: 1000,
-			wantErr: nil},
+		{name: "valid transfer", from: "ala", to: "jan", amount: 300, wantFromBalance: 700, wantToBalance: 1000, wantErrs: []error{nil}},
 
-		{name: "invalid sender id", from: "alaa", to: "jan", amount: 300, wantFromBalance: 0, wantToBalance: 700, wantErr: ErrInvalidUserID},
+		{name: "invalid sender id", from: "", to: "jan", amount: 300, wantFromBalance: 1000, wantToBalance: 700, wantErrs: []error{ErrInvalidUserID}},
 
-		{name: "invalid receiver id", from: "ala", to: "jaan", amount: 1000, wantFromBalance: 1000, wantToBalance: 0, wantErr: ErrInvalidUserID},
+		{name: "invalid receiver id", from: "ala", to: "", amount: 1000, wantFromBalance: 1000, wantToBalance: 700, wantErrs: []error{ErrInvalidUserID}},
 
-		{name: "invalid same user id", from: "ala", to: "ala", amount: 300, wantFromBalance: 700, wantToBalance: 700, wantErr: ErrSameUserID},
+		{name: "invalid same user id", from: "ala", to: "ala", amount: 300, wantFromBalance: 1000, wantToBalance: 700, wantErrs: []error{ErrSameUserID}},
 
-		{name: "invalid amount", from: "ala", to: "jan", amount: -300, wantFromBalance: 1000, wantToBalance: 700, wantErr: ErrInvalidAmount},
+		{name: "invalid amount", from: "ala", to: "jan", amount: -300, wantFromBalance: 1000, wantToBalance: 700, wantErrs: []error{ErrInvalidAmount}},
 
-		{name: "deposit error", from: "ala", to: "jan", amount: 300, wantFromBalance: 1000, wantToBalance: 700, wantErr: errBoom},
+		{name: "deposit error", from: "ala", to: "jan", amount: 300, wantFromBalance: 1000, wantToBalance: 700,
+			depositErrByUserID: map[string]error{"jan": errDeposit}, wantErrs: []error{errDeposit}},
 
-		{name: "double error", from: "ala", to: "jan", amount: 300, wantFromBalance: 1000, wantToBalance: 700,
-			wantErr: errBoom},
+		{name: "double error", from: "ala", to: "jan", amount: 300, wantFromBalance: 700, wantToBalance: 700, depositErrByUserID: map[string]error{"jan": errDeposit, "ala": errRollback}, wantErrs: []error{errDeposit, errRollback}},
+
+		{name: "withdraw error", from: "ala", to: "jan", amount: 300, wantFromBalance: 1000, wantToBalance: 700,
+			wantErrs: []error{errBoom}, withdrawErr: errBoom},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeStore{
 				balances:           map[string]int64{"ala": 1000, "jan": 700},
-				depositErrByUserID: map[string]error{"jan": errors.New("bangbang"), "ala": errors.New("chiefkeef")},
-				withdrawErr:        errBoom,
+				withdrawErr:        tc.withdrawErr,
+				depositErrByUserID: tc.depositErrByUserID,
 			}
 
-			err := fake.Withdraw(tc.from, tc.amount)
+			svc := NewService(fake)
+			err := svc.Transfer(tc.from, tc.to, tc.amount)
+			for _, wantErr := range tc.wantErrs {
+				if !errors.Is(err, wantErr) {
+					t.Fatalf("got: %v, want: %v", err, wantErr)
+				}
+			}
+
+			alaBalance := fake.balances["ala"]
+			janBalance := fake.balances["jan"]
+
+			if alaBalance != tc.wantFromBalance {
+				t.Errorf("got: %d, want: %d", alaBalance, tc.wantFromBalance)
+			}
+
+			if janBalance != tc.wantToBalance {
+				t.Errorf("got: %d, want: %d", janBalance, tc.wantToBalance)
+			}
 		})
 	}
 }
